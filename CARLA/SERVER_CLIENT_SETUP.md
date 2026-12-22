@@ -160,7 +160,7 @@ connecting to a server using the default streaming port.
 
 ### UB-MR client
 
-For a managed IAP tunnel, use either the player stack or the Unity editor launcher:
+For a managed IAP tunnel, use either the player or the Unity editor launcher:
 
 ```bash
 bash launch/launch_ub_mr.sh --iap
@@ -168,7 +168,10 @@ bash launch/launch_ub_mr.sh --iap
 bash launch/launch_ub_mr_dev.sh --iap
 ```
 
-These open only the Redis forward, leaving local CARLA ports available. In
+These open only the Redis forward, leaving local CARLA ports available. Add
+`--local-stack` to the player command when you also want to launch local CARLA,
+Autoware, and the CARLA localization bridge. The player with `--iap` alone
+requires no local CARLA build, CARLA Python wheel, or Autoware maps. In
 **Main Menu → Server connection**, use `127.0.0.1`, port `16390`, channel
 `carla:telemetry` (or your server's channel), and the remote Redis password.
 The password is entered in UB-MR's menu, rather than as a launcher argument.
@@ -180,9 +183,10 @@ Use the same `UB_IAP_INSTANCE`, `UB_IAP_PROJECT`, `UB_IAP_ZONE`,
 `UB_IAP_LOCAL_REDIS_PORT` changes the local Redis port from `16390`.
 The Autoware/ROS launchers operate locally and need no tunnel of their own.
 
-For direct LAN/VPN connections, launch without `--iap`.
+For direct LAN/VPN connections, start the standalone player using the
+[UB-MR quick-start guide](../UB-MR/README.md#quick-start-user-guide).
 In UB-MR's Main Menu, connect using the server IP, Redis port `6390`, and the same
-Redis password. See the [UB-MR documentation](../UB-MR/README.md) for its setup.
+Redis password.
 
 ### Python API client
 

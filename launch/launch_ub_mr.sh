@@ -16,25 +16,28 @@ export AUTOWARE_PLANNING_MODULE_PRESET="${AUTOWARE_PLANNING_MODULE_PRESET:-ub_ca
 # UB-MR connects directly to the remote server through its Main Menu.
 export UB_CARLA_EXTRA_SERVICES="${UB_CARLA_EXTRA_SERVICES:-}"
 
-UB_MR_BUILD_FOLDER="${UB_MR_BUILD_FOLDER:-0.0.8}"
+UB_MR_BUILD_FOLDER="${UB_MR_BUILD_FOLDER:-0.0.9}"
 UB_MR_LOCALIZATION="${UB_MR_LOCALIZATION:-1}"
 UB_KEEP_MR="${UB_KEEP_MR:-0}"
 
 DRY_RUN=0
 USE_IAP=0
+LOCAL_STACK=0
 MR_STARTED=0
 MR_LOCALIZATION_STARTED=0
 MR_RUN_PID=""
+MR_WAIT_PID=""
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") [--iap] [--dry-run] [--help]
+Usage: $(basename "$0") [--iap] [--local-stack] [--dry-run] [--help]
 
-Start UB-MR alongside UB-CARLA and Autoware. CARLA and UB-MR are started in
-the background; Autoware's ROS launch stays in the foreground for logs and
-Ctrl+C cleanup.
+Without --iap, start UB-MR alongside local UB-CARLA and Autoware.
+Autoware's ROS launch stays in the foreground for logs and Ctrl+C cleanup.
 
-With --iap, opens a managed GCP/IAP Redis tunnel before starting UB-MR.
+With --iap, open a managed GCP/IAP Redis tunnel and run the UB-MR player.
+Add --local-stack to also start local CARLA, Autoware, and the CARLA
+localization bridge (unless UB_MR_LOCALIZATION=0).
 In UB-MR's Server connection menu use 127.0.0.1, port
 ${UB_IAP_LOCAL_REDIS_PORT:-16390}, and the remote Redis password. The tunnel
 closes when this launcher exits, including when UB_KEEP_MR=1.
@@ -58,9 +61,10 @@ Useful overrides:
   CARLA_ARGS="-prefernvidia -quality-level=Epic -nosound" $(basename "$0")
 
 Options:
-  --iap      Open and close a Redis-only IAP tunnel; requires authenticated gcloud and ssh.
-  --dry-run  Validate prerequisites and print the commands without starting containers.
-  --help     Show this help text.
+  --iap          Run the player with a Redis IAP tunnel; requires authenticated gcloud and ssh.
+  --local-stack  Also start local CARLA and Autoware when using --iap.
+  --dry-run      Validate local prerequisites and preview the selected launch.
+  --help         Show this help text.
 EOF
 }
 
@@ -84,12 +88,14 @@ collect_preflight_failures() {
     preflight_failures+=("Missing UB-MR player: ${MR_DIR}/Builds/${UB_MR_BUILD_FOLDER}/UB-MR.x86_64")
   fi
 
-  if [[ ! -x "${REPO_ROOT}/launch/launch_autoware_carla.sh" ]]; then
-    preflight_failures+=("Missing executable Autoware/CARLA launcher: ${REPO_ROOT}/launch/launch_autoware_carla.sh")
-  fi
+  if [[ "${LOCAL_STACK}" -eq 1 ]]; then
+    if [[ ! -x "${REPO_ROOT}/launch/launch_autoware_carla.sh" ]]; then
+      preflight_failures+=("Missing executable Autoware/CARLA launcher: ${REPO_ROOT}/launch/launch_autoware_carla.sh")
+    fi
 
-  if [[ ! -x "${REPO_ROOT}/CARLA/start_autoware_carla.sh" ]]; then
-    preflight_failures+=("Missing executable restored Autoware launcher: ${REPO_ROOT}/CARLA/start_autoware_carla.sh")
+    if [[ ! -x "${REPO_ROOT}/CARLA/start_autoware_carla.sh" ]]; then
+      preflight_failures+=("Missing executable Autoware launcher: ${REPO_ROOT}/CARLA/start_autoware_carla.sh")
+    fi
   fi
 }
 
@@ -117,9 +123,26 @@ Dry run passed for UB-MR launcher. The launcher would run:
   cd ${MR_DIR}
   ./run_ub_mr.sh ${UB_MR_BUILD_FOLDER} /app/ub-mr.sh
 
-Then, if UB_MR_LOCALIZATION=1:
+UB-MR launch settings:
+  ub_mr_build_folder=${UB_MR_BUILD_FOLDER}
+  ub_mr_player=${MR_DIR}/Builds/${UB_MR_BUILD_FOLDER}/UB-MR.x86_64
+  ub_keep_mr=${UB_KEEP_MR}
+EOF
 
+  if [[ "${LOCAL_STACK}" -ne 1 ]]; then
+    echo "The Redis tunnel stays open until the UB-MR player exits or the launcher is stopped."
+    return 0
+  fi
+
+  if [[ "${UB_MR_LOCALIZATION}" == "1" ]]; then
+    cat <<EOF
+
+Then start the local CARLA localization bridge:
   docker exec -d ${MR_CONTAINER_NAME} bash -lc 'ros2 launch mr_pkg carla_localization.launch.py'
+EOF
+  fi
+
+  cat <<EOF
 
 Then it would delegate to:
 
@@ -128,11 +151,8 @@ Then it would delegate to:
   UB_CARLA_EXTRA_SERVICES="${UB_CARLA_EXTRA_SERVICES}" \\
   ${REPO_ROOT}/launch/launch_autoware_carla.sh --dry-run
 
-UB-MR launch settings:
-  ub_mr_build_folder=${UB_MR_BUILD_FOLDER}
-  ub_mr_player=${MR_DIR}/Builds/${UB_MR_BUILD_FOLDER}/UB-MR.x86_64
+Local stack settings:
   ub_mr_localization=${UB_MR_LOCALIZATION}
-  ub_keep_mr=${UB_KEEP_MR}
   carla_build_folder=${BUILD_FOLDER}
   carla_extra_services=${UB_CARLA_EXTRA_SERVICES}
 EOF
@@ -176,6 +196,21 @@ start_mr() {
   wait_for_mr_container
 }
 
+wait_for_mr_exit() {
+  if [[ -n "${MR_RUN_PID}" ]]; then
+    wait "${MR_RUN_PID}"
+    return
+  fi
+
+  # A reused container has no player process for this shell to wait on.
+  local wait_status=0
+  docker wait "${MR_CONTAINER_NAME}" >/dev/null &
+  MR_WAIT_PID="$!"
+  wait "${MR_WAIT_PID}" || wait_status="$?"
+  MR_WAIT_PID=""
+  return "${wait_status}"
+}
+
 start_mr_localization() {
   if [[ "${UB_MR_LOCALIZATION}" != "1" ]]; then
     return 0
@@ -214,6 +249,11 @@ pkill -TERM -f "mr_pkg.*carla_localization" || true
 cleanup() {
   local exit_code="$?"
 
+  if [[ -n "${MR_WAIT_PID}" ]]; then
+    kill "${MR_WAIT_PID}" >/dev/null 2>&1 || true
+    wait "${MR_WAIT_PID}" >/dev/null 2>&1 || true
+  fi
+
   if [[ "${UB_KEEP_MR}" != "1" ]]; then
     stop_mr_localization
 
@@ -237,6 +277,9 @@ for arg in "$@"; do
     --iap)
       USE_IAP=1
       ;;
+    --local-stack)
+      LOCAL_STACK=1
+      ;;
     --dry-run)
       DRY_RUN=1
       ;;
@@ -252,13 +295,18 @@ for arg in "$@"; do
   esac
 done
 
-run_preflight
+if [[ "${USE_IAP}" -eq 0 ]]; then
+  LOCAL_STACK=1
+fi
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
+  run_preflight
   print_dry_run
-  echo
-  echo "Delegated Autoware/CARLA dry run:"
-  exec "${REPO_ROOT}/launch/launch_autoware_carla.sh" --dry-run
+  if [[ "${LOCAL_STACK}" -eq 1 ]]; then
+    printf '\nDelegated Autoware/CARLA dry run:\n'
+    exec "${REPO_ROOT}/launch/launch_autoware_carla.sh" --dry-run
+  fi
+  exit 0
 fi
 
 trap cleanup EXIT
@@ -271,6 +319,10 @@ if [[ "${USE_IAP}" == 1 ]]; then
 fi
 
 start_mr
-start_mr_localization
 
-"${REPO_ROOT}/launch/launch_autoware_carla.sh"
+if [[ "${LOCAL_STACK}" -eq 1 ]]; then
+  start_mr_localization
+  "${REPO_ROOT}/launch/launch_autoware_carla.sh"
+else
+  wait_for_mr_exit
+fi

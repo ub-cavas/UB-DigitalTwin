@@ -166,25 +166,29 @@ UB_TRAFFIC_NO_RENDERING=0 \
 ```bash
 # Starts UB-MR, the UB-MR localization bridge, UB-CARLA, and Autoware.
 ./launch/launch_ub_mr.sh
-# Same stack with an automatically managed Redis tunnel to the GCP server
+# UB-MR player with an automatically managed Redis tunnel to the GCP server
 ./launch/launch_ub_mr.sh --iap
+# Local simulation stack with the same Redis tunnel
+./launch/launch_ub_mr.sh --iap --local-stack
 # Light graphics
 CARLA_ARGS="-prefernvidia -quality-level=low -nosound" bash launch/launch_ub_mr.sh
 ```
 
-This wrapper defaults to `UB_MR_BUILD_FOLDER=0.0.8`, `BUILD_FOLDER=v1.1.0`,
+The player defaults to `UB_MR_BUILD_FOLDER=0.0.9`. The local stack defaults to
+`BUILD_FOLDER=v1.1.0`,
 `CARLA_ARGS="-prefernvidia -quality-level=Epic -nosound"`, and
 `UB_CARLA_EXTRA_SERVICES=""`. It does not start local Redis, a UDP bridge, or
 CARLA traffic by default. Connect to the remote server through UB-MR's Main Menu.
 
-With `--iap`, no separate tunnel terminal is needed. In **Main Menu → Server
-connection**, use host `127.0.0.1`, port `16390`, your Redis channel (normally
+With `--iap` alone, the UB-MR player runs with the managed Redis tunnel and
+requires no local CARLA build, CARLA Python wheel, or Autoware maps. In **Main
+Menu → Server connection**, use host `127.0.0.1`, port `16390`, your Redis channel (normally
 `carla:telemetry`), and the remote Redis password. The launcher opens the forward
 before starting UB-MR and closes it on exit or Ctrl+C. The tunnel also closes
 if you exit with `UB_KEEP_MR=1`. These UB-MR launchers accept the password in
 the menu; the manual-driver launcher continues to accept it after `--iap`.
 
-Autoware maps are selected by the same `BUILD_FOLDER`, under
+For the local stack, Autoware maps are selected by `BUILD_FOLDER`, under
 `Autoware/host_data/maps/ub_autonomous_proving_grounds/<BUILD_FOLDER>/`.
 Each folder needs `lanelet2_map.osm`, `pointcloud_map.pcd`, and
 `map_projector_info.yaml`. See [versioned map setup](CARLA/CARLA_README.md)

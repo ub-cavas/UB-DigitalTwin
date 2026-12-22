@@ -20,7 +20,14 @@ name = Path(sys.argv[0]).name
 with open(os.environ['MOCK_EVENTS'], 'a') as stream:
     stream.write(json.dumps({'name': name, 'args': sys.argv[1:]}) + '\n')
 if name == 'docker' and sys.argv[1] == 'ps':
-    print('ub-mr-container')
+    probe_marker = Path(os.environ['MOCK_EVENTS']).with_suffix('.player-probed')
+    if os.environ.get('MOCK_START_PLAYER') and not probe_marker.exists():
+        probe_marker.touch()
+    else:
+        print('ub-mr-container')
+if name == 'docker' and sys.argv[1] == 'wait' and os.environ.get('MOCK_INTERRUPT'):
+    os.kill(os.getppid(), signal.SIGINT)
+    sys.exit(130)
 if name in ('launch_autoware_carla.sh', 'Unity') and os.environ.get('MOCK_INTERRUPT'):
     os.kill(os.getppid(), signal.SIGINT)
     sys.exit(130)
@@ -54,12 +61,13 @@ class IapLauncherTests(unittest.TestCase):
                     if not key.startswith(('UB_', 'MOCK_', 'UNITY_', 'AUTOWARE_'))}
         self.env.update(
             PATH=f'{self.root / "bin"}:{os.environ["PATH"]}',
-            MOCK_EVENTS=str(self.events), UB_MR_BUILD_FOLDER='test', UB_MR_LOCALIZATION='0',
+            MOCK_EVENTS=str(self.events), UB_MR_BUILD_FOLDER='test',
             UNITY_EDITOR=str(self.root / 'bin/Unity'),
         )
 
     def launch(self, *args, editor=False, **env):
         self.events.unlink(missing_ok=True)
+        self.events.with_suffix('.player-probed').unlink(missing_ok=True)
         script = 'launch_ub_mr_dev.sh' if editor else 'launch_ub_mr.sh'
         result = subprocess.run(
             ['bash', str(self.root / 'launch' / script), *args],
@@ -83,6 +91,40 @@ class IapLauncherTests(unittest.TestCase):
         self.assertEqual(arguments.count('-L'), 1)
         self.assertIn('127.0.0.1:16390:127.0.0.1:6390', arguments)
         self.assertIn('127.0.0.1:16390', result.stdout)
+        self.assertEqual([event['args'] for event in events if event['name'] == 'docker'], [
+            ['ps', '--format', '{{.Names}}'],
+            ['wait', 'ub-mr-container'],
+        ])
+        self.assertFalse(any(event['name'] == 'launch_autoware_carla.sh' for event in events))
+        self.assert_closed(events)
+
+    def test_player_launches_with_no_local_stack_files(self):
+        (self.root / 'launch/launch_autoware_carla.sh').unlink()
+        shutil.rmtree(self.root / 'CARLA')
+        result, events = self.launch('--iap', '--dry-run')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(events, [])
+        self.assertIn('Redis: 127.0.0.1:16390', result.stdout)
+        self.assertNotIn('launch_autoware_carla.sh', result.stdout)
+
+        result, events = self.launch('--iap', MOCK_START_PLAYER='1', **{'MOCK_STATUS_run_ub_mr.sh': '42'})
+        self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
+        player = next(event for event in events if event['name'] == 'run_ub_mr.sh')
+        self.assertEqual(player['args'], ['test', '/app/ub-mr.sh'])
+        self.assertNotIn('Starting UB-MR CARLA localization bridge', result.stdout)
+        self.assert_closed(events)
+
+    def test_player_interrupt_cleans_up_tunnel_and_leaves_reused_container(self):
+        result, events = self.launch('--iap', MOCK_INTERRUPT='1')
+        self.assertEqual(result.returncode, 130, result.stderr)
+        self.assertFalse(any(event['name'] == 'docker' and event['args'][0] == 'rm' for event in events))
+        self.assert_closed(events)
+
+    def test_explicit_local_stack_keeps_localization_and_autoware(self):
+        result, events = self.launch('--iap', '--local-stack')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Starting UB-MR CARLA localization bridge.', result.stdout)
+        self.assertTrue(any(event['name'] == 'launch_autoware_carla.sh' for event in events))
         self.assert_closed(events)
 
     def test_player_tunnel_overrides(self):
@@ -104,6 +146,9 @@ class IapLauncherTests(unittest.TestCase):
                 self.assertFalse(any(event['name'] in ('gcloud', 'ssh') for event in events))
                 if '--dry-run' in args:
                     self.assertIn('Redis: 127.0.0.1:16390', result.stdout)
+                    self.assertEqual(events, [])
+                if not args:
+                    self.assertTrue(any(event['name'] == 'launch_autoware_carla.sh' for event in events))
 
     def test_tunnel_failure_prevents_start_and_preserves_exit_code(self):
         result, events = self.launch('--iap', MOCK_STATUS_gcloud='17')
@@ -115,7 +160,7 @@ class IapLauncherTests(unittest.TestCase):
         for env, code in [({'MOCK_STATUS_launch_autoware_carla.sh': '42'}, 42),
                           ({'MOCK_INTERRUPT': '1'}, 130)]:
             with self.subTest(env=env):
-                result, events = self.launch('--iap', **env)
+                result, events = self.launch('--iap', '--local-stack', **env)
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assert_closed(events)
 
