@@ -163,7 +163,7 @@ else
   echo "Note: could not list enabled APIs; assuming Compute Engine and IAP are enabled."
 fi
 
-existing_zone="$(gcloud compute instances list --project="${PROJECT}" \
+existing_zone="$(gcloud compute instances list --project="${PROJECT}" --verbosity=error \
   --filter="name~^${NAME}\$" --format='value(zone.basename())' | head -n 1)"
 if [[ -n "${existing_zone}" ]]; then
   echo "Error: VM '${NAME}' already exists in ${existing_zone}." >&2
@@ -190,7 +190,7 @@ fi
 
 if [[ -z "${ZONES}" ]]; then
   ZONES="$(gcloud compute accelerator-types list --project="${PROJECT}" \
-    --filter="name=${ACCELERATOR}" --format='value(zone.basename())' \
+    --filter="name~^${ACCELERATOR}\$" --format='value(zone.basename())' \
     | awk -v prefix="${ZONE_PREFIX}" 'index($0, prefix) == 1' | sort -u | tr '\n' ' ')"
 fi
 read -r -a zone_list <<<"${ZONES}"

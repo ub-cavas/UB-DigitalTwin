@@ -200,6 +200,14 @@ class DeployGcpCarlaServerTests(unittest.TestCase):
         result, _ = self.deploy('--dry-run', UB_GCP_ZONE_PREFIX='')
         self.assertIn('asia-east1-a', result.stdout)
 
+    def test_lookups_use_exact_names_and_quiet_empty_vm_list(self):
+        _, calls = self.deploy('--dry-run', '--gpu', 't4')
+        accel = next(c for c in calls if c[:3] == ['compute', 'accelerator-types', 'list'])
+        self.assertIn('--filter=name~^nvidia-tesla-t4$', accel)
+        vms = next(c for c in calls if c[:3] == ['compute', 'instances', 'list'])
+        self.assertIn('--filter=name~^carla$', vms)
+        self.assertIn('--verbosity=error', vms)
+
     def test_invalid_name_is_rejected_before_gcloud(self):
         result, calls = self.deploy('--name', 'Carla_1')
         self.assertEqual(result.returncode, 2)
