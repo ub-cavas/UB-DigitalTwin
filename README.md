@@ -152,6 +152,9 @@ UB_TRAFFIC_NO_RENDERING=0 \
 ./launch/stop_carla_redis_server.sh
 ```
 
+To host the server on a GCP GPU VM, run `./scripts/deploy_gcp_carla_server.sh`.
+See [GCP server image](docs/gcp-server-image.md) to rebuild the image it uses.
+
 **4. Multi-Agent Manual Client**
 ```bash
 # GCP/IAP (opens and closes its own tunnel; argument is the Redis password)

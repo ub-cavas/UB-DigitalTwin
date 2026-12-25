@@ -6,6 +6,10 @@ repository root.
 
 ## Gcloud
 
+To create your own GCP server VM, run `./scripts/deploy_gcp_carla_server.sh`
+(see `--help`). It boots the prepared `ub-carla-server` image; see
+[GCP server image](../docs/gcp-server-image.md) to rebuild that image.
+
 For the manual-driving client, the launcher can manage the IAP tunnel:
 
 ```bash
